@@ -160,7 +160,7 @@ if(el('filters')){
         others.forEach((e,i)=>li.append(i?', ':'',anchor(e.from)));
         list.append(li);
       }
-      d.append(list.children.length?list:'No shared date with another matching player in this selection.');
+      d.append(list.children.length?list:'No shared session with another matching player in this selection.');
     }
     pair.onchange=compare;
     compare();
