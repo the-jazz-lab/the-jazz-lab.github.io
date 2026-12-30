@@ -33,14 +33,14 @@ if(el('ranking')){
   filterCharts();
 }
 if(el('filters')){
-  const {nodes,edges,credits}=JSON.parse(el('data').textContent);
+  const {nodes,edges,credits,releases}=JSON.parse(el('data').textContent);
   const byId=new Map(nodes.map(n=>[n.id,n]));
   const get=k=>byId.get(k);
   const rows=[...document.querySelectorAll('#results [data-id]')];
   const param=new URLSearchParams(location.search);
   function clean(s){return s.normalize('NFKD').replace(/\p{Mark}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()}
   const touching=k=>edges.filter(e=>e.from===k||e.to===k);
-  const terms=new Map(nodes.map(n=>[n.id,clean([n.start,n.end,n.name,...n.aliases,n.bio,...Object.values(n.ids),...touching(n.id).flatMap(e=>[e.relation,get(e.from).name,get(e.to).name])].join(' '))]));
+  const terms=new Map(nodes.map(n=>[n.id,clean([n.start,n.end,n.name,n.albumTitle,...n.aliases,n.bio,...Object.values(n.ids),...touching(n.id).flatMap(e=>[e.relation,get(e.from).name,get(e.to).name])].join(' '))]));
   const related=(a,b)=>edges.some(e=>(e.from===a&&e.to===b)||(e.from===b&&e.to===a));
   function onInstrument(e,id){
     if(!id)return true;
@@ -58,6 +58,7 @@ if(el('filters')){
       !f.exclude.some(i=>roles.has(i));
   }
   function hit(n,f){
+    if(f.album && n.releaseKey!==f.album)return false;
     if(f.combined && !matchCredits(credits[n.id],f))return false;
     if(f.type && n.type!==f.type)return false;
     if(!clean(f.q).split(' ').every(w=>terms.get(n.id).includes(w)))return false;
@@ -107,12 +108,38 @@ if(el('filters')){
     const selected=multi.reduce((n,key)=>n+f[key].length,0);
     el('chosen').textContent=selected?' · '+selected+' selected':'';
     f.combined=selected>0;
-    const refined=['type','city','artist','inst','genre','lo','hi'].filter(k=>f[k]).length;
+    const refined=['album','type','city','artist','inst','genre','lo','hi'].filter(k=>f[k]).length;
     el('refined').textContent=refined?' · '+refined+' active':'';
     if(f.combined)el('ensemble').open=true;
     if(refined)el('refine').open=true;
     try{history.replaceState({filters:f},'')}catch{}
     const reversed=f.lo&&f.hi&&+f.lo>+f.hi;
+    const view=el('albumView')
+    if(view.dataset.key!==(f.album||'')){
+      view.dataset.key=f.album||''
+      const release=releases[f.album]
+      view.hidden=!release
+      view.replaceChildren()
+      if(release){
+        const title=document.createElement('h2'),by=document.createElement('p'),play=document.createElement('a'),clear=document.createElement('button')
+        title.textContent=release.title
+        by.textContent=release.artist+' · Track titles may vary by edition or service.'
+        play.className='fullAlbum'
+        play.href=release.url
+        play.textContent='Full album on '+(release.url.includes('spotify.com')?'Spotify':'YouTube')+' ↗'
+        clear.type='button'
+        clear.textContent='All albums'
+        clear.onclick=()=>{el('album').value='';update();el('total').focus()}
+        view.append(title,by,play,clear)
+      }
+      const list=el('results').querySelector('ul')
+      const ordered=release?[...rows].sort((a,b)=>get(a.dataset.id).position-get(b.dataset.id).position):rows
+      for(const row of ordered){
+        const n=get(row.dataset.id)
+        if(n.releaseKey)row.querySelector('small').textContent=release?'Track '+n.position:'Recording'
+        list.append(row)
+      }
+    }
     let count=0;
     for(const row of rows){
       row.hidden=reversed||!hit(get(row.dataset.id),f);
@@ -165,4 +192,30 @@ if(el('filters')){
     pair.onchange=compare;
     compare();
   }
+}
+
+if(el('discFilters')){
+  const artist=el('discArtist'),term=el('discText')
+  el('discFilters').hidden=false
+  artist.value=new URLSearchParams(location.search).get('artist')||''
+  if(artist.selectedIndex<0)artist.selectedIndex=0
+  const norm=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+  const sections=[...document.querySelectorAll('.discGroup')]
+  function filterDiscs(){
+    let count=0
+    for(const group of sections){
+      const name=group.dataset.artist
+      let hits=0
+      for(const li of group.querySelectorAll('li')){
+        li.hidden=Boolean((artist.value&&artist.value!==name)||!norm(name+' '+li.querySelector('strong').textContent).includes(norm(term.value)))
+        if(!li.hidden)hits++
+      }
+      group.hidden=!hits
+      count+=hits
+    }
+    el('discCount').textContent=count+' matching artist and title '+(count===1?'entry':'entries')
+  }
+  artist.onchange=term.oninput=filterDiscs
+  el('discClear').onclick=()=>{artist.value=term.value='';filterDiscs()}
+  filterDiscs()
 }

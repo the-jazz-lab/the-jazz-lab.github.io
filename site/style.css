@@ -49,3 +49,24 @@ h1,h2,h3,.rows strong{font-family:var(--serif);font-weight:normal;line-height:1.
 .rows strong em{display:block;color:var(--muted);font:1rem/1.45 var(--sans);letter-spacing:normal;margin-top:.3rem}
 #count{font-weight:bold}
 @media(max-width:480px){.run button{padding-inline:.65rem;font-size:.9rem}}
+.albumPanel{margin:1.6rem 0;padding:1.3rem clamp(1rem,3vw,2.2rem);background:#eee5d3;border-left:4px solid var(--red);scroll-margin-top:2rem}
+.albumPanel h2{font-size:clamp(1.8rem,4vw,3rem)}
+.albumPanel p{margin:.5rem 0}
+.albumQuick,.albumPanel div,#discFilters{display:flex;align-items:center;gap:.4rem 1.2rem;flex-wrap:wrap}
+.albumQuick{padding:0 0 .9rem calc(18% + 1rem)}
+.rows .albumQuick a,.albumPanel a.fullAlbum,.discGroup a.fullAlbum{display:inline-flex;align-items:center;font:600 .93rem var(--sans);border:0;min-height:42px;padding:.5rem .1rem;text-decoration:underline;text-underline-offset:.2em;color:var(--red)}
+.albumPanel .seeAlbum,.discGroup .seeAlbum,.rows .albumQuick .seeAlbum,#discClear,.albumPanel button{display:inline-flex;align-items:center;justify-content:center;background:var(--ink);color:var(--paper);padding:.6rem 1rem;min-height:42px;font:600 .94rem var(--sans);text-decoration:none;border:0;border-radius:3px;cursor:pointer}
+.albumPanel button{margin-left:1rem}
+.rows .albumQuick a.seeAlbum:hover,.albumPanel .seeAlbum:hover,.discGroup .seeAlbum:hover{background:var(--red)}
+#discFilters{margin:2rem 0 1rem;align-items:end}
+#discFilters label{flex:1 1 16rem;min-width:0;font-weight:600}
+#discFilters select,#discFilters input{display:block;padding:.6rem;font:1rem var(--sans);width:100%;min-width:0;height:48px;background:transparent;border:1px solid var(--ink);color:inherit}
+.discGroup{padding-top:2rem}
+.discGroup ul{padding:0;list-style:none;margin:1rem 0}
+.discGroup li{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem;border-top:1px solid var(--line);padding:.8rem 0}
+.discGroup li strong{flex:1 1 40%;font:1.3rem var(--serif)}
+.discGroup li span{font-variant-numeric:tabular-nums;min-width:3rem}
+.discGroup li a{font-size:.94rem}
+#refine select{max-width:100%;min-width:0}
+#refine label{min-width:0}
+@media(max-width:760px){.albumQuick{padding-left:0}.albumPanel button{margin:.6rem 0;display:flex}.discGroup li strong{flex-basis:70%}.albumQuick{gap:.5rem}}

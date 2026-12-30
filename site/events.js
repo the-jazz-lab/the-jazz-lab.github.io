@@ -2,7 +2,7 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
 (()=>{
  const get=id=>document.getElementById(id)
  get("jazz-events").innerHTML=`
- <p class="lead">Each dot marks a city. Select a city to see its listings. Typing narrows the map. Times are local to each venue.</p>
+ <p class="lead">Each circle shows one city’s listing count. Choose a circle or use the City menu. Times are local to each venue.</p>
  <p class="fine" id="countRule">Each set counts once. A festival date range counts as one listing.</p>
  <p class="fine" id="billHint">Search the names shown in the listings. Some musicians appear under a band name.</p>
  <div class="eventTools">
@@ -10,16 +10,90 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
  <label>Act, venue or place<input type="search" id="shows" aria-describedby="billHint"></label>
  <label>From<input type="date" id="since"></label><label>Through<input type="date" id="until"></label>
  <button id="resetMap">Reset</button></div>
- <p><a class="more" href="#showTotal">Jump to listings ↓</a></p>
- <div id="frame"><div id="atlas"><svg viewBox="0 0 360 180" aria-hidden="true"><path fill-rule="evenodd" d="${jazzLand}"/></svg></div></div>
- <div class="eventTools"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button>
- <span>Brighter halos show more listings. Use the City menu when dots overlap.</span></div>
+ <div class="mapBar"><a class="more" href="#showTotal">Jump to listings ↓</a>
+ <button id="allCities" type="button">Show all cities</button></div>
+ <div class="mapBar" id="mapLegend"><span id="mapHint"></span>
+ <div class="mapZoom"><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button></div></div>
+ <div id="frame" role="group" aria-label="City map"><div id="atlas"><svg viewBox="0 0 360 180" aria-hidden="true"><path fill-rule="evenodd" d="${jazzLand}"/></svg><svg id="leaders" aria-hidden="true"></svg></div></div>
+ <p class="fine mapNote">Scroll to explore. Warmer colors mean more listings. Lines connect offset circles to city locations.</p>
  <div id="adjacent" role="group" aria-label="Nearby map points" hidden></div>
  <p class="fine">Coverage is growing. Check the organizer’s listing before travelling. Map by <a href="https://www.naturalearthdata.com/">Natural Earth</a>. City coordinates for Buenos Aires, Mexico City, Mumbai, Osaka, Paris, Perth, Prince Albert, Seoul and Taipei come from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), rounded to two decimal places.</p>
  <h2 id="showTotal" tabindex="-1" aria-live="polite" style="overflow-wrap:anywhere"></h2><ol id="showList"></ol><p><a class="more" href="#city">Back to filters ↑</a></p>`
  const map=get('atlas'),city=get('city'),q=get('shows'),a=get('since'),b=get('until'),list=get('showList')
  const fold=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[,\s]+/g,' ').trim()
  const label=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'})
+ const frame=get('frame')
+ let zoom=1
+ function initialView(){
+   // Show the westernmost group first on narrow screens, leaving a margin.
+   const spots=[...map.querySelectorAll('button')].map(dot=>dot.offsetLeft)
+   frame.scrollTo(spots.length?Math.min(...spots)-36:0,0)
+ }
+ function centerOnSelection(){
+   const chosen=map.querySelector('[aria-pressed=true]')
+   if(chosen)frame.scrollTo(chosen.offsetLeft-frame.clientWidth/2,chosen.offsetTop-frame.clientHeight/2)
+ }
+ // Assign each city a distinct position on a staggered grid, then remove
+ // unnecessary displacement. A fixed pitch keeps targets clear even at 1×.
+ function place(){
+   const buttons=[...map.querySelectorAll('button')]
+   if(!map.offsetWidth)return
+   const w=map.offsetWidth,h=map.offsetHeight,margin=27,step=51,dy=45
+   const points=buttons.map(dot=>({dot,x:w*(180+Number(dot.dataset.lon))/360,y:h*(90-Number(dot.dataset.lat))/180}))
+   const spots=[]
+   const used=new Set()
+   for(const {x,y} of points){
+     const row0=Math.round((y-margin)/dy)
+     let min=Infinity,best
+     // Only visit rows and columns that can still improve the closest slot.
+     for(let distance=0;distance*dy<=h+dy&&distance*dy<Math.sqrt(min)+dy;distance++){
+       for(const row of distance?[row0-distance,row0+distance]:[row0]){
+         const cy=margin+dy*row
+         if(cy<margin||cy>h-margin)continue
+         const left=margin+step*(row%2)/2
+         const start=Math.round((x-left)/step)
+         for(let i=0;i*step<=w+step&&i*step<Math.sqrt(min)+step;i++){
+           for(const col of i?[start-i,start+i]:[start]){
+             const cx=left+step*col,key=row+','+col
+             if(cx<margin||cx>w-margin||used.has(key))continue
+             const d=(cx-x)**2+(cy-y)**2
+             if(d<min){min=d;best={x:cx,y:cy,key}}
+           }
+         }
+       }
+     }
+     used.add(best.key)
+     spots.push(best)
+   }
+   // Swapping inverted point pairs shortens leaders in dense areas.
+   for(let pass=0;pass<4;pass++){
+     let changed=false
+     points.forEach((p,i)=>{
+       for(let j=0;j<i;j++){
+         const q=points[j],u=spots[i],v=spots[j]
+         if((p.x-q.x)*(u.x-v.x)+(p.y-q.y)*(u.y-v.y)<0){
+           spots[i]=v;spots[j]=u;changed=true
+         }
+       }
+     })
+     if(!changed)break
+   }
+   const leaders=get('leaders')
+   leaders.replaceChildren()
+   points.forEach(({dot,x,y},i)=>{
+     if(x>=margin&&x<=w-margin&&y>=margin&&y<=h-margin&&
+       spots.every((s,j)=>i===j||Math.hypot(s.x-x,s.y-y)>=step))spots[i]={x,y}
+     const pos=spots[i]
+     dot.style.left=pos.x+'px'
+     dot.style.top=pos.y+'px'
+     if(Math.hypot(pos.x-x,pos.y-y)<22)return
+     for(const [tag,attrs] of [['line',{x1:x,y1:y,x2:pos.x,y2:pos.y}],['circle',{cx:x,cy:y,r:2.5}]]){
+       const shape=document.createElementNS('http://www.w3.org/2000/svg',tag)
+       for(const key in attrs)shape.setAttribute(key,attrs[key])
+       leaders.append(shape)
+     }
+   })
+ }
  function render(){
    const dates=new Map(),cities=new Map()
    const rows=listings.filter(([place,,,zone,start,end,,act,venue])=>{
@@ -34,49 +108,46 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
    city.length=1
    if(selected&&!cities.has(selected)) city.add(new Option(selected+" (0)",selected,false,true))
    map.querySelectorAll('button').forEach(d=>d.remove())
-   for(const name of [...cities.keys()].sort()){
+   const hint=get('mapHint')
+   function summary(){
+     hint.textContent=city.value?city.value+' · '+(cities.get(city.value)?.n||0)+' listed':
+       cities.size+(cities.size===1?' city':' cities')+' · '+rows.length+(rows.length===1?' listing':' listings')
+   }
+   // Always reserve enough grid positions, including for future cities.
+   map.style.minWidth=Math.max(960,120+110*Math.ceil(Math.sqrt(cities.size)))+'px'
+   sizeMap()
+   for(const name of [...cities.keys()].sort((a,b)=>a.localeCompare(b))){
      const {lat,lon,n}=cities.get(name),title=name+' ('+n+')'
      city.add(new Option(title,name,false,selected===name))
      const dot=document.createElement('button')
      dot.title=title
      dot.setAttribute('aria-label',title)
-     dot.style.left=(180+Number(lon))/3.6+'%'
-     dot.style.top=(90-Number(lat))/1.8+'%'
-     dot.style.setProperty('--heat',Math.min(1,.25+.18*n))
-     dot.onclick=event=>{
-       // A pointer may hit more than one marker. Ask which city before filtering.
-       const hits=new Set()
-       if(event.detail){
-         for(const other of map.querySelectorAll('button')){
-           const r=other.getBoundingClientRect()
-           if(Math.hypot(event.clientX-r.left-r.width/2,event.clientY-r.top-r.height/2)<=r.width/2+1)hits.add(other.dataset.city)
-         }
-       }
-       if(hits.size>1){
-         const alsoClose=[...cities].filter(([,v])=>Math.abs(v.lat-lat)<1 && Math.abs(v.lon-lon)<1)
-         for(const [k] of alsoClose)hits.add(k)
-         city.value=''
-         results(hits)
-         get('adjacent').querySelector('button').focus()
-       }else{
-         city.value=name
-         results()
-       }
-     }
+     dot.dataset.lat=lat
+     dot.dataset.lon=lon
+     dot.textContent=n
+     dot.style.setProperty('--tone',n>=15?'#ff9965':n>=5?'#ffce77':'#fff1ca')
+     if(n>999)dot.style.fontSize='.78rem'
+     dot.setAttribute('aria-controls','showList')
+     dot.onmouseenter=dot.onfocus=()=>{hint.textContent=title}
+     dot.onmouseleave=dot.onblur=summary
+     dot.onclick=()=>{city.value=name;results()}
      dot.dataset.city=name
      map.append(dot)
    }
-   function results(hits=null){
+   place()
+   function results(){
+     summary()
+     get('allCities').disabled=!city.value
      for(const dot of map.querySelectorAll('button'))dot.setAttribute('aria-pressed',String(city.value===dot.dataset.city))
      const found=rows.filter(r=>!city.value||city.value===r[0])
      const nearby=get('adjacent')
      const origin=cities.get(city.value)
-     const choices=hits?[...cities].filter(([name])=>hits.has(name)):origin?[...cities].filter(([,v])=>Math.abs(v.lat-origin.lat)<1 && Math.abs(v.lon-origin.lon)<1):[]
+     const choices=origin?[...cities].filter(([,v])=>Math.abs(v.lat-origin.lat)<1 && Math.abs(v.lon-origin.lon)<1):[]
      nearby.hidden=choices.length<2
      nearby.replaceChildren()
      if(!nearby.hidden){
        const label=document.createElement('span')
-       label.textContent=hits?'Several dots overlap. Choose a city':'Cities close together on the map'
+       label.textContent='Cities close together on the map'
        nearby.append(label)
        for(const [place,v] of choices.sort(([a],[b])=>a.localeCompare(b))){
          const button=document.createElement('button')
@@ -85,7 +156,7 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
          button.setAttribute('aria-pressed',String(place===city.value))
          button.onclick=()=>{
            city.value=place
-           results()
+           results();centerOnSelection()
            const selected=nearby.querySelector('[aria-pressed=true]')
            if(selected)selected.focus()
            else city.focus()
@@ -108,21 +179,33 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
        list.append(li)
      }
    }
-   city.onchange=()=>results()
+   city.onchange=()=>{results();centerOnSelection()}
+   get('allCities').onclick=()=>{city.value='';results();city.focus()}
    results()
+   if(city.value)centerOnSelection()
+   else if(cities.size===1){
+     const only=map.querySelector('button')
+     frame.scrollTo(only.offsetLeft-frame.clientWidth/2,only.offsetTop-frame.clientHeight/2)
+   }else if(zoom===1)initialView()
  }
- let zoom=1
+ function sizeMap(){
+   map.style.width='max('+zoom*100+'%, '+zoom*parseFloat(map.style.minWidth)+'px)'
+ }
  function resize(n){
    const f=get('frame'),x=(f.scrollLeft+f.clientWidth/2)/map.offsetWidth,y=(f.scrollTop+f.clientHeight/2)/map.offsetHeight
-   zoom=Math.min(16,Math.max(1,n));map.style.width=zoom*100+'%'
+   zoom=Math.min(16,Math.max(1,n))
+   sizeMap()
+   place()
    f.scrollTo(x*map.offsetWidth-f.clientWidth/2,y*map.offsetHeight-f.clientHeight/2)
+   centerOnSelection()
    get('plus').disabled=zoom===16;get('minus').disabled=zoom===1
  }
  get('plus').onclick=()=>resize(zoom*2)
  get('minus').onclick=()=>resize(zoom/2)
- get('resetMap').onclick=()=>{city.value=q.value=a.value=b.value='';resize(1);render()}
+ get('resetMap').onclick=()=>{city.value=q.value=a.value=b.value='';render();resize(1);initialView()}
  for(const field of [q,a,b])field.oninput=render
  q.value=new URLSearchParams(location.search).get('q')||''
  render();resize(1)
+ new ResizeObserver(place).observe(map)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()})
 })()
