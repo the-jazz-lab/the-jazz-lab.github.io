@@ -1,0 +1,167 @@
+name: The Jazz Lab Pages
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.event.created == true && github.event.before == '0000000000000000000000000000000000000000' &&
+      github.repository == 'the-jazz-lab/the-jazz-lab.github.io' &&
+      github.repository_id == '1517559212' &&
+      github.repository_owner_id == '375430008' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' &&
+      github.event.forced == false && github.event.deleted == false &&
+      github.actor == 'the-jazz-lab-publisher[bot]' &&
+      github.actor_id == '375432238' &&
+      github.triggering_actor == 'the-jazz-lab-publisher[bot]' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+      - name: Require the approved static inventory and release metadata
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          python3 -I -B - <<'PY'
+          import hashlib, os, re
+          import xml.etree.ElementTree as ET
+          from html import unescape
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          BASE = 'https://the-jazz-lab.github.io/'
+          CREDIT = 'By The Jazz Lab editorial team · AI-assisted research and writing'
+          SERVICES = {'robots.txt', 'rss.xml', 'atom.xml', 'sitemap.xml'}
+          ROUTES = set('index about charts journal discover musicians recordings places history'.split())
+          REQUIRED = SERVICES | {n+'.html' for n in ROUTES} | {'explore.js', 'style.css', 'catalogue.json'}
+          BLOCK = re.compile(r'noindex|nofollow|private\s*preview|draft\s*only|\bdraft\b|mailto:|file:|localhost|127\.0\.0\.1|@gmail\.|BEGIN [A-Z ]*PRIVATE KEY|experiments/|onedrive', re.I)
+
+          def need(test, label):
+              if not test:
+                  raise ValueError(label)
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def load(root, checkout=False):
+              def entries(path, names):
+                  children = {p.name for p in path.iterdir()}
+                  need(children == set(names) and not any((path/n).is_symlink() for n in names), 'unexpected tree')
+              entries(root, ['site', 'manifest', '.github'] + (['.git'] if checkout else []))
+              entries(root/'.github', ['workflows'])
+              entries(root/'.github/workflows', ['pages.yml'])
+              need((root/'.github/workflows/pages.yml').is_file(), 'workflow missing')
+              need((root/'manifest').is_file(), 'manifest missing')
+              files = {}
+              for f in (root/'site').iterdir():
+                  need(f.is_file() and not f.is_symlink(), 'non-regular entry')
+                  files[f.name] = f.read_bytes()
+              return files, (root/'manifest').read_bytes()
+
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.canonical, self.robots, self.credits = [], [], 0
+                  self.in_article = self.in_credit = False
+              def handle_starttag(self, tag, pairs):
+                  a = dict(pairs)
+                  if tag == 'link' and 'canonical' in a.get('rel','').lower().split():
+                      self.canonical.append(a.get('href'))
+                  if tag == 'meta' and a.get('name','').lower() == 'robots':
+                      self.robots.append(a.get('content','').replace(' ','').lower())
+                  if tag == 'article':
+                      self.in_article = True
+                  if tag == 'p':
+                      self.in_credit = self.in_article and a == {'class': 'fine'}
+                  elif self.in_credit:
+                      self.in_credit = False
+              def handle_endtag(self, tag):
+                  if tag == 'article':
+                      self.in_article = False
+                  if tag == 'p':
+                      self.in_credit = False
+              def handle_data(self, text):
+                  if self.in_credit and text.startswith(CREDIT + ' · '):
+                      self.credits += 1
+
+          def verify(files, manifest, approved):
+              need(sha(manifest) == approved, 'manifest differs from approved digest')
+              need(all(data and re.fullmatch(r'[a-z0-9-]+\.(?:html|jpg|js|css|json|xml|txt)', name)
+                       for name, data in files.items()), 'unsafe path or empty file')
+              actual = ''.join(f'{sha(files[n])}  site/{n}\n' for n in sorted(files)).encode('ascii')
+              need(actual == manifest, 'file inventory mismatch')
+              need(REQUIRED <= files.keys(), 'incomplete edition')
+              pages = set()
+              for name, data in files.items():
+                  if name.endswith('.jpg'):
+                      continue
+                  text = data.decode('utf-8')
+                  need(not BLOCK.search(unescape(text)), 'held content')
+                  if not name.endswith('.html'):
+                      continue
+                  target = BASE if name == 'index.html' else BASE + name
+                  page = Page()
+                  page.feed(text)
+                  page.close()
+                  need(page.canonical == [target] and page.robots == ['index,follow'], 'wrong page metadata')
+                  if name == 'journal.html':
+                      need(page.credits == 1, 'missing or repeated byline')
+                  pages.add(target)
+              need(files['robots.txt'] == f'User-agent: *\nAllow: /\nSitemap: {BASE}sitemap.xml\n'.encode(), 'robots')
+              locs = ET.fromstring(files['sitemap.xml']).findall('{*}url/{*}loc')
+              need(sorted(x.text for x in locs) == sorted(pages), 'sitemap mismatch')
+              rss = ET.fromstring(files['rss.xml'])
+              atom = ET.fromstring(files['atom.xml'])
+              need(rss.findtext('channel/link') == BASE and
+                   [e.text for e in rss.findall('channel/item/link')] == [BASE+'journal.html'], 'rss')
+              need(atom.tag == '{http://www.w3.org/2005/Atom}feed' and
+                   [e.get('href') for e in atom.findall('{*}entry/{*}link')
+                    if e.get('rel','alternate') == 'alternate'] == [BASE+'journal.html'], 'atom')
+
+          if __name__ == '__main__':
+              match = re.fullmatch(r'The Jazz Lab release ([0-9a-f]{64})\n?', os.environ['SUBJECT'])
+              need(match and match[1] == 'cc5dcec4c7faa83afbb3118c0527b3e736d283443550c0dbdcd47d726f93a884', 'invalid release subject')
+              verify(*load(Path.cwd(), checkout=True), match[1])
+          PY
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: site
+
+  deploy:
+    needs: verify
+    if: >-
+      github.event.created == true &&
+      needs.verify.result == 'success' &&
+      github.repository == 'the-jazz-lab/the-jazz-lab.github.io' &&
+      github.repository_id == '1517559212' &&
+      github.repository_owner_id == '375430008' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' &&
+      github.event.forced == false && github.event.deleted == false &&
+      github.actor == 'the-jazz-lab-publisher[bot]' &&
+      github.actor_id == '375432238' &&
+      github.triggering_actor == 'the-jazz-lab-publisher[bot]' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        id: release
