@@ -7,6 +7,13 @@ function toggle(open){
   menu.setAttribute('aria-expanded',String(open));
   el('nav').classList.toggle('open',open);
 }
+const moreNav=el('moreNav');
+document.addEventListener('click',e=>{
+  if(!moreNav.contains(e.target))moreNav.open=false;
+});
+moreNav.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.stopPropagation();moreNav.open=false;moreNav.querySelector('summary').focus()}
+});
 menu.onclick=()=>toggle(menu.getAttribute('aria-expanded')!=='true');
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape' && el('nav').classList.contains('open')){toggle(false);menu.focus()}
@@ -59,12 +66,69 @@ if(el('filters')){
   const param=new URLSearchParams(location.search);
   function clean(s){return s.normalize('NFKD').replace(/\p{Mark}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()}
   const form=el('filters');
-  const multi=['players','include','exclude'];
-  const singles=['type','genre','album','city','artist'];
-  const boxes=Object.fromEntries(multi.map(k=>[k,[...form.querySelectorAll('input[name="'+k+'"]')]]));
-  const menus=Object.fromEntries(singles.map(k=>[k,choices(el(k))]));
+  const metadata=['type','genre','album','city','artist','lead','year','service'];
+  const multi=['players','include','exclude',...metadata];
+  const boxes={}, widgets={};
   const lookup=k=>new Map([...el(k).options].slice(1).map(o=>[o.textContent,o.value]));
   const people=lookup('artist'),cities=lookup('city');
+  function makeDropdown(key){
+    const original=el(key),label=original.closest('label'),title=label.firstChild.textContent;
+    const wrap=document.createElement('div');
+    wrap.className='facet';
+    wrap.innerHTML='<span></span><details><summary></summary><div class="picker"><input type="search" autocomplete="off" placeholder="Find an option"><div class="checklist"></div><p hidden>No matching options</p><div class="pickerActions"><button type="button">Clear</button><button type="button">Done</button></div></div></details>';
+    const find=q=>wrap.querySelector(q);
+    const details=find('details'),summary=find('summary'),list=find('.checklist'),query=find('input');
+    summary.id=key;
+    find('span').textContent=title;
+    query.setAttribute('aria-label','Find in '+title);
+    const labels=new Map();
+    boxes[key]=[...original.options].slice(1).map(option=>{
+      const row=document.createElement('label'), box=document.createElement('input');
+      box.type='checkbox';box.name=key;box.value=option.value;
+      labels.set(box.value,option.textContent);
+      row.append(box,document.createTextNode(option.textContent));
+      list.append(row);
+      return box;
+    });
+    let options=new Set();
+    function draw(){
+      const selected=[],term=clean(query.value);
+      let shown=0;
+      for(const box of boxes[key]){
+        const text=labels.get(box.value);
+        if(box.checked)selected.push(text);
+        box.parentNode.hidden=(!box.checked&&!options.has(box.value))||!clean(text).includes(term);
+        if(!box.parentNode.hidden)shown++;
+      }
+      find('p').hidden=shown>0;
+      summary.textContent=selected.length>1?selected.length+' selected':selected[0]||(key==='exclude'?'None':'Any');
+      summary.setAttribute('aria-label',title+', '+(selected.join(', ')||summary.textContent));
+      summary.title=selected.join(', ');
+      wrap.classList.toggle('picked',selected.length>0);
+    }
+    query.oninput=e=>{e.stopPropagation();draw()};
+    query.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();list.querySelector('label:not([hidden]) input')?.focus()}};
+    details.ontoggle=()=>{
+      if(details.open){
+        list.scrollTop=0;
+        for(const sibling of form.querySelectorAll('.facet details[open]'))if(sibling!==details)sibling.open=false;
+        query.focus({preventScroll:true});
+      }else{query.value='';draw()}
+    };
+    details.onkeydown=e=>{
+      if(e.key==='Escape'){e.preventDefault();details.open=false;summary.focus()}
+    };
+    details.onfocusout=e=>{if(e.relatedTarget&&!details.contains(e.relatedTarget))details.open=false};
+    find('button').onclick=()=>{for(const b of boxes[key])b.checked=false;query.value='';el('results').scrollTop=0;update();query.focus()};
+    find('button:last-child').onclick=()=>{details.open=false;summary.focus()};
+    label.replaceWith(wrap);
+    widgets[key]=values=>{options=values;draw()};
+  }
+  multi.forEach(makeDropdown);
+  document.addEventListener('click',e=>{
+    for(const item of form.querySelectorAll('.facet details[open]'))if(!item.contains(e.target))item.open=false;
+  });
+
   const suggestions=[...el('suggest').options];
   const links=new Map(nodes.map(n=>[n.id,[]]));
   for(const e of edges){links.get(e.from).push(e);links.get(e.to).push(e)}
@@ -112,64 +176,54 @@ if(el('filters')){
     list.replaceChildren(...years.map(y=>new Option(String(y),String(y))));
   }
   function apply(f){
-    const available=Object.fromEntries([...singles,...multi,'lo','hi','q'].map(k=>[k,new Set()]));
+    const available=Object.fromEntries([...multi,'lo','hi','q'].map(k=>[k,new Set()]));
     const words=clean(f.q).split(' ');
     const matched=new Map(),excluded=new Map();
     const any=f.logic==='any';
     let canExclude=0;
     for(const x of facts){
       const {n,t,roster,roles,artists,players,year,city,styles}=x;
-      // Album view lists positions only. Explicit work search can also scope
-      // an interpretation to that edition without adding a phantom track.
       const album=t?.releaseKey;
-      const subject=!t||n===t||f.type==='work'||(!f.album&&(f.include.length||f.exclude.length));
-      const playerTest=!f.players.length||f.players.every(p=>players?.has(p));
       const hasCredits=Boolean(roster?.length);
-      const excludeTest=!f.exclude.length||(hasCredits&&f.exclude.every(i=>!roles.has(i)));
-      const includeTest=!f.include.length||(hasCredits&&(any?
+      const workAllowed=!t||n===t||f.type.includes('work')||
+        (!f.album.length&&(f.include.length||f.exclude.length));
+      if(!f.players.every(p=>players?.has(p)))continue;
+      if(f.exclude.length&&(!hasCredits||f.exclude.some(i=>roles.has(i))))continue;
+      const includeOK=!f.include.length||(hasCredits&&(any?
         f.include.some(i=>roles.has(i)):f.include.every(i=>roles.has(i))));
-      const applies=p=>!f.include.length||roster?.some(([name,i])=>people.get(name)===p&&f.include.includes(i));
-      const qualified=!f.artist||artists.has(f.artist);
-      const personTest=qualified&&(!f.artist||applies(f.artist));
-      const qTest=words.every(w=>x.words.includes(w));
-      const datesOK=(!f.lo||year!=null&&year>=+f.lo)&&(!f.hi||year!=null&&year<=+f.hi);
-      const typeTest=!f.type||n.type===f.type;
-      const albumTest=!f.album||f.album===album;
-      const cityTest=!f.city||f.city===city;
-      const genreTest=!f.genre||styles.includes(f.genre);
-      if(!playerTest||!excludeTest)continue;
-      // A replacement in a single-choice field ignores only that field.
-      // All other tests, including the free-text query, must still pass.
-      const common=includeTest&&personTest;
-      if(common&&qTest&&datesOK&&cityTest&&genreTest&&albumTest)available.type.add(n.type);
-      if(!subject||!typeTest)continue;
-      if(qTest&&datesOK&&albumTest&&cityTest&&genreTest&&qualified&&hasCredits){
-        // An OR alternative must be possible on its own. An AND addition
-        // must coexist with every current selection on this same track.
-        if(any||includeTest){
-          for(const [p,i] of roster){
-            if(i&&(!f.artist||(!any&&f.include.length&&personTest)||people.get(p)===f.artist))
-              available.include.add(i);
+      const qualified=p=>!f.include.length||roster?.some(([name,i])=>people.get(name)===p&&f.include.includes(i));
+      const creditPeople=[...artists].filter(qualified);
+      const values={
+        type:[n.type],genre:styles,album:album?[album]:[],city:city?[city]:[],
+        artist:creditPeople,lead:t?.leads||[],year:year==null?[]:[String(year)],
+        service:album?[releases[album].url.includes('spotify.com')?'Spotify':'YouTube']:[]
+      };
+      const failed=metadata.filter(k=>f[k].length&&!values[k].some(v=>f[k].includes(v)));
+      const qOK=words.every(w=>x.words.includes(w));
+      const lower=!f.lo||year!=null&&year>=+f.lo;
+      const upper=!f.hi||year!=null&&year<=+f.hi;
+      if(qOK&&lower&&upper){
+        if(includeOK&&failed.length<2){
+          for(const k of failed.length?failed:metadata){
+            if(!workAllowed&&k!=='type')continue;
+            if(k==='album'&&n!==t&&!f.type.includes('work'))continue;
+            for(const v of values[k])available[k].add(v);
           }
         }
+        if(hasCredits&&workAllowed&&!failed.some(k=>k!=='artist')&&(any||includeOK)){
+          for(const [p,i] of roster)
+            if(i&&(!f.artist.length||f.artist.includes(people.get(p))||(!any&&f.include.length&&!failed.length)))
+              available.include.add(i);
+        }
       }
-      if(!includeTest)continue;
-      if(qTest&&datesOK&&albumTest&&cityTest&&genreTest)
-        for(const p of artists)if(applies(p))available.artist.add(p);
-      if(!personTest)continue;
-      if(qTest&&datesOK&&cityTest&&genreTest&&album&&(n===t||f.type==='work'))available.album.add(album);
-      if(qTest&&datesOK&&albumTest&&genreTest&&city)available.city.add(city);
-      if(qTest&&datesOK&&albumTest&&cityTest)for(const g of styles)available.genre.add(g);
-      if(!cityTest||!genreTest||!albumTest)continue;
-      if(qTest&&year!=null){
-        if(!f.hi||year<=+f.hi)available.lo.add(year);
-        if(!f.lo||year>=+f.lo)available.hi.add(year);
+      if(!workAllowed||failed.length||!includeOK||!qOK)continue;
+      if(year!=null){
+        if(upper)available.lo.add(year);
+        if(lower)available.hi.add(year);
       }
-      if(!datesOK)continue;
-      if(!qTest)continue;
+      if(!lower||!upper)continue;
       for(const name of [n.name,...n.aliases])available.q.add(name);
-      // Do not single out an interpretation on an unconstrained work listing.
-      if(!matched.has(n.id)||t&&(f.include.length||f.players.length||f.exclude.length||f.genre||f.artist||f.city||f.album||f.lo||f.hi))
+      if(!matched.has(n.id)||t&&(multi.some(k=>k!=='type'&&f[k].length)||f.lo||f.hi))
         matched.set(n.id,t);
       if(hasCredits){
         for(const p of players)available.players.add(p);
@@ -177,13 +231,9 @@ if(el('filters')){
         for(const i of roles)excluded.set(i,(excluded.get(i)||0)+1);
       }
     }
-    for(const [i,count] of excluded)if(count<canExclude&&!f.include.includes(i))available.exclude.add(i);
-    for(const k of singles)menus[k](available[k]);
-    for(const k of multi)for(const box of boxes[k]){
-      box.closest('label').hidden=!box.checked&&!available[k].has(box.value);
-    }
-    for(const [k,id] of [['players','noPlayers'],['include','noInstruments'],['exclude','noExclusions']])
-      el(id).hidden=available[k].size>0||f[k].length>0;
+    for(const [i,count] of excluded)if(count<canExclude&&(any||!f.include.includes(i)))available.exclude.add(i);
+    for(const k of multi)widgets[k](available[k]);
+
     for(const k of ['lo','hi'])dateOptions(k,available[k]);
     const visible=suggestions.filter(o=>available.q.has(o.value));
     const list=el('suggest');
@@ -198,10 +248,10 @@ if(el('filters')){
     const old=state?[state.inst].filter(Boolean):param.getAll('inst');
     const legacy=old.map(id=>(get(id)?.name||id.replace(/^credit-/,'')).toLowerCase());
     for(const key of multi){
-      const values=state?state[key]||[]:param.getAll(key);
+      const values=state?[state[key]||[]].flat():param.getAll(key);
       for(const box of boxes[key])box.checked=values.includes(box.value)||(key==='include'&&legacy.includes(box.value));
     }
-    for(const k of [...singles,'lo','hi','q','logic']){
+    for(const k of ['lo','hi','q','logic']){
       const field=el(k);
       field.value=saved(k)||'';
       if(field.tagName==='SELECT'&&field.selectedIndex<0)field.selectedIndex=0;
@@ -212,25 +262,36 @@ if(el('filters')){
     const data=new FormData(form);
     const f=Object.fromEntries(data);
     for(const key of multi)f[key]=data.getAll(key);
-    const selected=f.include.length+f.exclude.length;
-    const caption=values=>values.length>3?values.slice(0,3).join(', ')+' +'+(values.length-3):values.join(', ');
-    el('instrumentCount').textContent=(f.include.length?' · '+caption(f.include):'')+
-      (f.exclude.length?' · excluding '+caption(f.exclude):'');
-    el('chosen').textContent=f.players.length?' · '+caption(f.players):'';
-    const refined=['album','city','artist','lo','hi'].filter(k=>f[k]).length;
-    el('refined').textContent=refined?' · '+refined+' active':'';
-    if(f.players.length&&!el('ensemble').dataset.ready)el('ensemble').open=true;
-    if(selected&&!el('inst').dataset.ready)el('inst').open=true;
-    if(f.exclude.length&&!el('omit').dataset.ready)el('omit').open=true;
-    if(refined&&!el('refine').dataset.ready)el('refine').open=true;
-    for(const k of ['ensemble','inst','omit','refine'])el(k).dataset.ready='1';
+    if(f.lo||f.hi)form.querySelector('.range').open=true;
     try{history.replaceState({filters:f},'')}catch{}
     const reversed=f.lo&&f.hi&&+f.lo>+f.hi;
     const matched=apply(f);
+    const picks=el('picks');
+    picks.replaceChildren();
+    for(const key of multi){
+      for(const box of boxes[key]){
+        if(!box.checked)continue;
+        const remove=document.createElement('button');
+        remove.type='button';
+        const title=el(key).closest('.facet').querySelector('span').textContent;
+        const text=box.parentNode.textContent;
+        remove.textContent=(key==='exclude'?'Without ':'')+text+' ×';
+        remove.setAttribute('aria-label','Remove '+text+' from '+title);
+        remove.onclick=()=>{
+          box.checked=false;
+          el('results').scrollTop=0;
+          update();
+          el(key).focus();
+        };
+        picks.append(remove);
+      }
+    }
+    picks.hidden=!picks.childElementCount;
     const view=el('albumView')
-    if(view.dataset.key!==(f.album||'')){
-      view.dataset.key=f.album||''
-      const release=releases[f.album]
+    const edition=f.album.length===1?f.album[0]:'';
+    if(view.dataset.key!==edition){
+      view.dataset.key=edition
+      const release=releases[edition]
       view.hidden=!release
       view.replaceChildren()
       if(release){
@@ -242,7 +303,7 @@ if(el('filters')){
         play.textContent='Full album on '+(release.url.includes('spotify.com')?'Spotify':'YouTube')+' ↗'
         clear.type='button'
         clear.textContent='All albums'
-        clear.onclick=()=>{el('album').value='';update();el('total').focus()}
+        clear.onclick=()=>{boxes.album.forEach(b=>b.checked=false);update();el('total').focus()}
         view.append(title,by,play,clear)
       }
       const list=el('results').querySelector('ul')
@@ -285,9 +346,13 @@ if(el('filters')){
     el('total').scrollIntoView();
   };
   window.addEventListener('hashchange',()=>{if(!history.state?.filters)update()});
-  form.oninput=update;
-  form.onsubmit=e=>{e.preventDefault();update();el('total').focus()};
-  form.onreset=()=>setTimeout(update,0);
+  form.oninput=()=>{el('results').scrollTop=0;update()};
+  form.onsubmit=e=>{
+    e.preventDefault();
+    update();
+    el('jumpResults').click();
+  };
+  form.onreset=()=>setTimeout(()=>{el('results').scrollTop=0;update()},0);
   restore();
   window.addEventListener('pageshow',()=>setTimeout(restore,0));
   if(el('pair')){
