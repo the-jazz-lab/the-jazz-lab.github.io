@@ -1,4 +1,33 @@
 'use strict';
+// Keep direct HTTPS links for iOS Universal Links and Android App Links.
+// Chrome on Android also supports targeting the app with a web fallback.
+function musicIntent(url) {
+  if(url.protocol!=='https:' || url.username || url.password || url.port) return null;
+  const app=url.hostname==='open.spotify.com'?'com.spotify.music':
+    ['www.youtube.com','youtube.com','m.youtube.com','music.youtube.com','youtu.be'].includes(url.hostname)?'com.google.android.youtube':null;
+  if(!app) return null;
+  const target=new URL(url);
+  if(target.hostname==='music.youtube.com') target.hostname='www.youtube.com';
+  return 'intent://'+target.host+target.pathname+target.search+
+    '#Intent;scheme=https;package='+app+';S.browser_fallback_url='+encodeURIComponent(url.href)+';end';
+}
+if(/Android/.test(navigator.userAgent) && /Chrome\/\d+.*Safari\/[^ ]+$/.test(navigator.userAgent)
+   && !/; wv|SamsungBrowser|OPR\/|EdgA|Firefox/.test(navigator.userAgent)){
+  document.addEventListener('click',event=>{
+    if(event.defaultPrevented || event.button!==0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+    const link=event.target.closest('a[href]');
+    if(!link || link.hasAttribute('download')) return;
+    const intent=musicIntent(new URL(link.href,document.baseURI));
+    if(intent){event.preventDefault();location.assign(intent)}
+  });
+}
+const clocks=[...document.querySelectorAll('.streams [data-zone]')].map(node=>[
+  node,new Intl.DateTimeFormat('en-US',{timeZone:node.dataset.zone,weekday:'short',hour:'numeric',minute:'2-digit'})
+]);
+function showVenueTimes(){
+  for(const [node,clock] of clocks) node.textContent=' · '+clock.format(new Date())+' local time';
+}
+if(clocks.length){showVenueTimes();setInterval(showVenueTimes,15000)}
 const el=id=>document.getElementById(id);
 const menu=el('menu');
 menu.hidden=false;

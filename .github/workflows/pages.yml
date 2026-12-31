@@ -11,7 +11,7 @@ concurrency:
 jobs:
   verify:
     if: >-
-      github.event.created == false && github.event.before == '51deeb04b3af6336d7b9c4d3f3bbdadcf1d32bae' &&
+      github.event.created == false && github.event.before == '19c635b4ea557f8b254c785e8cfd8459c404e858' &&
       github.repository == 'the-jazz-lab/the-jazz-lab.github.io' &&
       github.repository_id == '1517559212' &&
       github.repository_owner_id == '375430008' &&
@@ -109,7 +109,7 @@ jobs:
 
           if __name__ == '__main__':
               match = re.fullmatch(r'The Jazz Lab release ([0-9a-f]{64})\n?', os.environ['SUBJECT'])
-              need(match and match[1] == 'ae48d2c0c6885cd2ba9db634486520f819b682f0e138dc143cb4b519331cd9d1', 'invalid release subject')
+              need(match and match[1] == 'cb53dfcc414e5e47578c3fe3c9cce1c39ec97c512bc173266878bf47840ee17f', 'invalid release subject')
               verify(*load(Path.cwd(), checkout=True), match[1])
           PY
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
@@ -119,7 +119,7 @@ jobs:
   deploy:
     needs: verify
     if: >-
-      github.event.created == false && github.event.before == '51deeb04b3af6336d7b9c4d3f3bbdadcf1d32bae' &&
+      github.event.created == false && github.event.before == '19c635b4ea557f8b254c785e8cfd8459c404e858' &&
       needs.verify.result == 'success' &&
       github.repository == 'the-jazz-lab/the-jazz-lab.github.io' &&
       github.repository_id == '1517559212' &&
