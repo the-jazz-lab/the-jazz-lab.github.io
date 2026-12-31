@@ -13,7 +13,7 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
  <div class="mapBar"><a class="more" href="#showTotal">Jump to listings ↓</a><strong id="nearCount" aria-hidden="true"></strong>
  <button id="allCities" type="button">Show all cities</button></div>
  <div class="mapBar regionBar"><button type="button" id="locate">Use my location</button><button type="button" id="world">World view</button>
- <span class="fine">With permission, this page uses an approximate location to center the map. The Jazz Lab doesn’t save or receive it.</span></div>
+ <span class="fine">With permission, this page uses your approximate location to show events in a 50 × 50 mile area. The Jazz Lab doesn’t save or receive it.</span></div>
  <p id="geoStatus" role="status"></p>
  <div class="mapBar" id="mapLegend"><span id="mapHint"></span>
  <div class="mapZoom"><button id="minus" aria-label="Zoom out">−</button><button id="plus" aria-label="Zoom in">+</button></div></div>
@@ -31,6 +31,21 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
  const clamp=(v,min,max)=>Math.min(max,Math.max(min,v))
  const wrap=v=>((v+180)%360+360)%360-180
  let lat=0,lon=0,zoom=1,local=false,spanX=360,spanY=180,pending=0,requesting=false
+ // The listing bounds stay fixed when the visitor pans or zooms.
+ const milesPerDegree=69.09
+ const sideMiles=50
+ let home=null,allPlaces=false
+ const nearbyOnly=()=>home!==null&&!allPlaces&&!city.value&&!q.value.trim()&&!a.value&&!b.value
+ const inside=([,y,x])=>Math.abs(y-home.y)<=home.height/2 && Math.abs(wrap(x-home.x))<=home.width/2
+ function restoreHome(){
+   cancelLocation()
+   allPlaces=false
+   if(home){
+     lat=home.y
+     lon=home.x
+     local=true
+   }else world()
+ }
  const dots=()=>[...map.querySelectorAll('button')]
  function cancelLocation(){
    pending++
@@ -55,13 +70,14 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
    if(dot)changeView(+dot.dataset.lat,+dot.dataset.lon,Math.max(zoom,32))
  }
  function place(){
+   frame.classList.toggle('regional',local||Boolean(home&&zoom>1))
    const w=frame.clientWidth,h=frame.clientHeight
    if(!w||!h)return
    // Equirectangular map. At regional scales, correct east-west distance at the centre latitude.
    const cos=Math.max(.01,Math.cos(lat*Math.PI/180))
    if(local){
-     spanY=Math.sqrt(500*h/w)/69.09
-     spanX=500/(spanY*69.09*69.09*cos)
+     spanY=home.height
+     spanX=home.width
      zoom=360/spanX
    }else{
      spanX=360/zoom
@@ -117,8 +133,9 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
        inView.append(button)
      }
    }
-   note.textContent=(local?'Zoomed to about 500 square miles around your approximate location. ':zoom===1?'World view. ':'Custom view. ')+
-     'Scroll over the map or use + and − to zoom. Drag to move, or choose a city in the filters above. Zooming changes the map only.'
+   const where=local?'Centered on your approximate location. ':zoom===1?'World view. ':'Custom view. '
+   const scope=nearbyOnly()?'The list includes cities whose centers fall inside your original 50 × 50 mile area. Choose a city or use a filter above to search beyond it. ':home&&(a.value||b.value||q.value.trim())&&!city.value?'Filters search all cities. Reset to see your area. ':''
+   note.textContent=where+scope+'Scroll or use + and − to zoom. Drag to move. Moving the map leaves the list unchanged.'
  }
  function zoomAt(factor,x=.5,y=.5){
    cancelLocation()
@@ -178,8 +195,10 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
        cancelLocation()
        lat=clamp(Math.round(pos.coords.latitude*10)/10,-89.9,89.9)
        lon=wrap(Math.round(pos.coords.longitude*10)/10)
-       local=true
+       const height=sideMiles/milesPerDegree
+       home={x:lon,y:lat,height,width:height/Math.max(.01,Math.cos(lat*Math.PI/180))}
        city.value=''
+       restoreHome()
        render()
      },fail,{enableHighAccuracy:false,timeout:10000,maximumAge:300000})
    }catch{fail()}
@@ -201,7 +220,7 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
    map.querySelectorAll('button').forEach(d=>d.remove())
    const hint=get('mapHint')
    function summary(){
-     hint.textContent=city.value?city.value+' · '+(cities.get(city.value)?.n||0)+' listed':
+     hint.textContent=nearbyOnly()?'My area · '+rows.filter(inside).length+' listed':city.value?city.value+' · '+(cities.get(city.value)?.n||0)+' listed':
        cities.size+(cities.size===1?' city':' cities')+' · '+rows.length+(rows.length===1?' listing':' listings')
    }
    for(const name of [...cities.keys()].sort((a,b)=>a.localeCompare(b))){
@@ -224,9 +243,11 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
    place()
    function results(){
      summary()
-     get('allCities').disabled=!city.value
+     const regional=nearbyOnly()
+     city.options[0].textContent=regional?'My area':'All cities'
+     get('allCities').disabled=!city.value&&!regional
      for(const dot of map.querySelectorAll('button'))dot.setAttribute('aria-pressed',String(city.value===dot.dataset.city))
-     const found=rows.filter(r=>!city.value||city.value===r[0])
+     const found=regional?rows.filter(inside):rows.filter(r=>!city.value||city.value===r[0])
      const nearby=get('adjacent')
      const origin=cities.get(city.value)
      const choices=origin?[...cities].filter(([,v])=>Math.abs(v.lat-origin.lat)<1 && Math.abs(v.lon-origin.lon)<1):[]
@@ -253,10 +274,22 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
      }
      get('nearCount').textContent=b.value&&a.value>b.value?'Check dates':found.length+(found.length===1?' listing':' listings')
      get('showTotal').textContent=b.value&&a.value>b.value?'Choose an end date on or after the start date.':
-       (city.value?city.value+' · ':q.value.trim()?'':'All cities · ')+found.length+(found.length===1?' listing':' listings')+
+       (regional?'My 50 × 50 mile area · ':city.value?city.value+' · ':q.value.trim()?'':'All cities · ')+found.length+(found.length===1?' listing':' listings')+
        (q.value.trim()?' matching “'+q.value.trim()+'” in act, venue or place':'')+
        (a.value?' from '+label(a.value):'')+(b.value?' through '+label(b.value):'')
+     get('emptyRegion')?.remove()
      list.replaceChildren()
+     if(regional&&!found.length){
+       const empty=document.createElement('div')
+       empty.id='emptyRegion'
+       empty.className='emptyRegion'
+       empty.textContent='No upcoming listings in your area yet. Choose a city above or show all cities.'
+       const show=document.createElement('button')
+       show.textContent='Show all cities'
+       show.onclick=()=>{get('allCities').click();get('showTotal').focus()}
+       empty.append(show)
+       list.before(empty)
+     }
      for(const [name,,,,start,end,time,act,venue,url,checked] of found){
        const li=document.createElement('li')
        function field(tag,text){const node=document.createElement(tag);node.textContent=text;li.append(node);return node}
@@ -267,8 +300,8 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
        list.append(li)
      }
    }
-   city.onchange=()=>{cancelLocation();results();if(city.value)centerOnSelection();else world()}
-   get('allCities').onclick=()=>{city.value='';results();world();city.focus()}
+   city.onchange=()=>{cancelLocation();allPlaces=!city.value;results();if(city.value)centerOnSelection();else world()}
+   get('allCities').onclick=()=>{allPlaces=true;city.value='';results();world();city.focus()}
    results()
    if(city.value)centerOnSelection()
    else if(cities.size===1&&q.value.trim()&&!local){
@@ -276,10 +309,11 @@ const jazzLand="M120.43,170.04 120.13,170.55 119.84,171.00 117.74,170.86 115.51,
      changeView(+dot.dataset.lat,+dot.dataset.lon,32)
    }
  }
- get('resetMap').onclick=()=>{city.value=q.value=a.value=b.value='';world();render()}
+ get('resetMap').onclick=()=>{city.value=q.value=a.value=b.value='';restoreHome();render()}
  for(const field of [q,a,b])field.oninput=()=>{
    cancelLocation()
-   if(field===q&&!city.value)world()
+   if(nearbyOnly())restoreHome()
+   else if(!city.value)world()
    render()
  }
  q.value=new URLSearchParams(location.search).get('q')||''
