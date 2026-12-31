@@ -1,23 +1,18 @@
 'use strict';
-// Keep direct HTTPS links for iOS Universal Links and Android App Links.
-// Chrome on Android also supports targeting the app with a web fallback.
-function musicIntent(url) {
-  if(url.protocol!=='https:' || url.username || url.password || url.port) return null;
-  const app=url.hostname==='open.spotify.com'?'com.spotify.music':
-    ['www.youtube.com','youtube.com','m.youtube.com','music.youtube.com','youtu.be'].includes(url.hostname)?'com.google.android.youtube':null;
-  if(!app) return null;
-  const target=new URL(url);
-  if(target.hostname==='music.youtube.com') target.hostname='www.youtube.com';
-  return 'intent://'+target.host+target.pathname+target.search+
-    '#Intent;scheme=https;package='+app+';S.browser_fallback_url='+encodeURIComponent(url.href)+';end';
+// Leave YouTube to native HTTPS app links. Android browsers such as Brave
+// can match Chrome's user agent without supporting the same intent behavior.
+function spotifyIntent(url) {
+  if(url.origin!=='https://open.spotify.com' || url.username || url.password) return null;
+  return 'intent://'+url.host+url.pathname+url.search+
+    '#Intent;scheme=https;package=com.spotify.music;S.browser_fallback_url='+encodeURIComponent(url.href)+';end';
 }
 if(/Android/.test(navigator.userAgent) && /Chrome\/\d+.*Safari\/[^ ]+$/.test(navigator.userAgent)
    && !/; wv|SamsungBrowser|OPR\/|EdgA|Firefox/.test(navigator.userAgent)){
   document.addEventListener('click',event=>{
     if(event.defaultPrevented || event.button!==0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
-    const link=event.target.closest('a[href]');
+    const link=event.target.closest('a[href^="https://open.spotify.com/"]');
     if(!link || link.hasAttribute('download')) return;
-    const intent=musicIntent(new URL(link.href,document.baseURI));
+    const intent=spotifyIntent(new URL(link.href,document.baseURI));
     if(intent){event.preventDefault();location.assign(intent)}
   });
 }
