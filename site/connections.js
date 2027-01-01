@@ -60,15 +60,15 @@
     const id = hubs.findIndex(h => h.hash === location.hash);
     return id < 0 ? Number(web.dataset.start) : id;
   }
-  function visit(id) {
+  function visit(id,focus=true) {
     if (id !== active) history.pushState(null,'',hubs[id].hash);
-    show(id,true);
-    if (matchMedia('(max-width:1050px)').matches)
+    show(id,focus);
+    if (focus && matchMedia('(max-width:1050px)').matches)
       web.scrollIntoView({block:'center'});
   }
   web.classList.add('ready');
   menu.parentElement.hidden = false;
-  menu.onchange = () => { visit(Number(menu.value)); menu.focus({preventScroll:true}); };
+  menu.onchange = () => { visit(Number(menu.value),false); };
   document.querySelector('.cx').addEventListener('click', event => {
     const a = event.target.closest('a[href^="#player-"]');
     if (!a || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;

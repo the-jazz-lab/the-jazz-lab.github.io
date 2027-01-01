@@ -313,7 +313,13 @@ if(el('filters')){
     picks.hidden=!picks.childElementCount;
     const view=el('albumView')
     const edition=f.album.length===1?f.album[0]:'';
-    if(view.dataset.key!==edition){
+    // Surface the exact profile without changing the album order or narrowing the results.
+    const query=clean(f.q);
+    const exact=query&&!f.album.length ? nodes.filter(n=>n.type==='person' &&
+      [n.name,...n.aliases].some(name=>clean(name)===query)) : [];
+    const first=exact.length===1 && matched.has(exact[0].id) ? exact[0].id : '';
+    if(view.dataset.key!==edition || view.dataset.first!==first){
+      view.dataset.first=first;
       view.dataset.key=edition
       const release=releases[edition]
       view.hidden=!release
@@ -331,7 +337,8 @@ if(el('filters')){
         view.append(title,by,play,clear)
       }
       const list=el('results').querySelector('ul')
-      const ordered=release?[...rows].sort((a,b)=>get(a.dataset.id).position-get(b.dataset.id).position):rows
+      const ordered=release?[...rows].sort((a,b)=>(get(a.dataset.id).position??Infinity)-(get(b.dataset.id).position??Infinity)):
+        first?[...rows].sort((a,b)=>(b.dataset.id===first)-(a.dataset.id===first)):rows
       for(const row of ordered){
         const n=get(row.dataset.id)
         if(n.releaseKey)row.querySelector('small').textContent=release?'Track '+n.position:'Recording'
