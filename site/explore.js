@@ -218,9 +218,9 @@ if(el('filters')){
       const qualified=p=>!f.include.length||roster?.some(([name,i])=>people.get(name)===p&&f.include.includes(i));
       const creditPeople=[...artists].filter(qualified);
       const values={
-        type:[n.type],genre:styles,album:album?[album]:[],city:city?[city]:[],
+        type:n.isEnsemble?[n.type,'ensemble']:[n.type],genre:styles,album:album?[album]:[],city:city?[city]:[],
         artist:creditPeople,lead:t?.leads||[],year:year==null?[]:[String(year)],
-        service:album?[releases[album].url.includes('spotify.com')?'Spotify':'YouTube']:[]
+        service:album && releases[album].service ? [releases[album].service] : []
       };
       const failed=metadata.filter(k=>f[k].length&&!values[k].some(v=>f[k].includes(v)));
       const qOK=words.every(w=>x.words.includes(w));
@@ -315,7 +315,7 @@ if(el('filters')){
     const edition=f.album.length===1?f.album[0]:'';
     // Surface the exact profile without changing the album order or narrowing the results.
     const query=clean(f.q);
-    const exact=query&&!f.album.length ? nodes.filter(n=>n.type==='person' &&
+    const exact=query&&!f.album.length ? nodes.filter(n=>(n.type==='person'||n.type==='ensemble'||n.isEnsemble) &&
       [n.name,...n.aliases].some(name=>clean(name)===query)) : [];
     const first=exact.length===1 && matched.has(exact[0].id) ? exact[0].id : '';
     if(view.dataset.key!==edition || view.dataset.first!==first){
@@ -330,7 +330,7 @@ if(el('filters')){
         by.textContent=release.artist+' · Track titles may vary by edition or service.'
         play.className='fullAlbum'
         play.href=release.url
-        play.textContent='Full album on '+(release.url.includes('spotify.com')?'Spotify':'YouTube')+' ↗'
+        play.textContent=release.service ? 'Full album on '+release.service+' ↗' : 'CD details on MusicBrainz ↗'
         clear.type='button'
         clear.textContent='All albums'
         clear.onclick=()=>{boxes.album.forEach(b=>b.checked=false);update();el('total').focus()}
